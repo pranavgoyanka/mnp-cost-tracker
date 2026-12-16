@@ -1,22 +1,22 @@
 import crypto from "node:crypto";
+import { neon } from "@neondatabase/serverless";
 
 export const COOKIE = "wm_auth";
 const MAX_AGE = 60 * 60 * 24 * 365; // stay signed in for a year
 
 /* ---------- auth ----------
  * The password is either fixed by the APP_PASSWORD env var, or (if that is unset) chosen by
- * whoever opens the app first. A chosen password is stored in Redis as a salted scrypt hash,
+ * whoever opens the app first. A chosen password is stored in the database as a salted scrypt hash,
  * together with a random secret used to sign the sign-in cookie. */
 const AUTH_CACHE_MS = 5 * 60 * 1000;
-let authCache = null; // { at, rec } – avoids one Redis read per request on warm instances
+let authCache = null; // { at, rec } – avoids one database read per request on warm instances
 
 function envPassword() { return process.env.APP_PASSWORD || ""; }
 
 async function authRecord(fresh) {
   if (envPassword()) return null;
   if (!fresh && authCache && authCache.rec && Date.now() - authCache.at < AUTH_CACHE_MS) return authCache.rec;
-  const [raw] = await tx([["GET", KEY_AUTH]]);
-  const rec = raw ? JSON.parse(raw) : null;
+  const rec = await getAuth();
   authCache = { at: Date.now(), rec };
   return rec;
 }
@@ -51,9 +51,9 @@ export async function setupPassword(pw) {
   if (envPassword()) return false;
   const salt = crypto.randomBytes(16).toString("base64");
   const rec = { salt, hash: hashPw(pw, salt), secret: crypto.randomBytes(32).toString("base64url"), createdAt: new Date().toISOString() };
-  const [ok] = await tx([["SET", KEY_AUTH, JSON.stringify(rec), "NX"]]);
+  const ok = await createAuth(rec);
   authCache = null;
-  return ok === "OK";
+  return ok;
 }
 export async function sessionCookie() {
   return `${COOKIE}=${tokenFor(await authRecord(true))}; Path=/; Max-Age=${MAX_AGE}; HttpOnly; Secure; SameSite=Lax`;
@@ -103,41 +103,70 @@ export function handler(fn) {
   };
 }
 
-/* ---------- storage: Upstash Redis REST API (Vercel Marketplace) ---------- */
-const memory = { hash: {}, ver: 0, kv: {} }; // only used for local testing (WM_MEMORY_STORE=1)
+/* ---------- storage: Postgres (Neon via the Vercel Marketplace) ----------
+ * Tables:
+ *   wm_docs(id, data jsonb)   one row per planner section
+ *   wm_meta(key, value)       'ver' = change counter (cheap polling), 'auth' = password record
+ * Every query is a single statement, so each one is atomic on its own. */
+let queryFn = null;   // (text, params) => Promise<rows>
+let ready = null;     // schema creation, once per server instance
 
-function redisConfig() {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const tok = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (url && tok) return { url: url.replace(/\/$/, ""), tok };
-  if (process.env.WM_MEMORY_STORE === "1") return null;
-  throw new HttpError(500, "Storage is not configured – connect an Upstash Redis database to this Vercel project");
-}
+/** For tests: plug in another Postgres client. */
+export function setQueryFn(fn) { queryFn = fn; ready = null; }
 
-// Runs commands atomically (MULTI/EXEC); returns an array of results.
-export async function tx(cmds) {
-  const cfg = redisConfig();
-  if (!cfg) return cmds.map(memoryCmd);
-  const r = await fetch(cfg.url + "/multi-exec", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${cfg.tok}`, "Content-Type": "application/json" },
-    body: JSON.stringify(cmds),
-  });
-  const body = await r.json().catch(() => null);
-  if (!r.ok || !Array.isArray(body)) throw new HttpError(502, "Storage error: " + ((body && body.error) || r.status));
-  return body.map((x) => { if (x.error) throw new HttpError(502, "Storage error: " + x.error); return x.result; });
-}
-function memoryCmd([cmd, ...a]) {
-  switch (cmd) {
-    case "GET": return a[0] === KEY_VER ? String(memory.ver) : (memory.kv[a[0]] ?? null);
-    case "SET": if (a[2] === "NX" && a[0] in memory.kv) return null; memory.kv[a[0]] = a[1]; return "OK";
-    case "INCR": return ++memory.ver;
-    case "HSET": memory.hash[a[1]] = a[2]; return 1;
-    case "HGETALL": return Object.entries(memory.hash).flat();
+function rawQuery(text, params = []) {
+  if (!queryFn) {
+    const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    if (!url) throw new HttpError(500, "Storage is not configured – connect a Neon Postgres database to this Vercel project");
+    const sql = neon(url);
+    queryFn = (t, p) => sql.query(t, p);
   }
-  throw new Error("unsupported " + cmd);
+  return queryFn(text, params);
+}
+async function ensureSchema() {
+  await rawQuery("CREATE TABLE IF NOT EXISTS wm_docs (id text PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())");
+  await rawQuery("CREATE TABLE IF NOT EXISTS wm_meta (key text PRIMARY KEY, value text NOT NULL)");
+  await rawQuery("INSERT INTO wm_meta (key, value) VALUES ('ver', '0') ON CONFLICT (key) DO NOTHING");
+}
+export async function query(text, params) {
+  if (!ready) ready = ensureSchema().catch((e) => { ready = null; throw e; });
+  await ready;
+  try { return await rawQuery(text, params); }
+  catch (e) {
+    if (e instanceof HttpError) throw e;
+    console.error(e);
+    throw new HttpError(502, "Database error – please try again");
+  }
 }
 
-export const KEY_DOCS = "wm2:docs";
-export const KEY_VER = "wm2:ver";
-export const KEY_AUTH = "wm2:auth";
+export async function getVer() {
+  const rows = await query("SELECT value FROM wm_meta WHERE key = 'ver'");
+  return Number(rows[0]?.value || 0);
+}
+export async function getAll() {
+  const rows = await query(
+    "SELECT (SELECT value FROM wm_meta WHERE key = 'ver') AS ver, " +
+    "COALESCE((SELECT json_object_agg(id, data) FROM wm_docs), '{}'::json) AS docs");
+  const docs = typeof rows[0].docs === "string" ? JSON.parse(rows[0].docs) : rows[0].docs;
+  return { ver: Number(rows[0].ver || 0), docs: docs || {} };
+}
+/** Saves one section and bumps the change counter in the same statement; returns the new counter. */
+export async function putDoc(id, data) {
+  const rows = await query(
+    "WITH d AS (INSERT INTO wm_docs (id, data, updated_at) VALUES ($1, $2::jsonb, now()) " +
+    "ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()) " +
+    "UPDATE wm_meta SET value = (value::bigint + 1)::text WHERE key = 'ver' RETURNING value",
+    [id, JSON.stringify(data)]);
+  return Number(rows[0].value);
+}
+async function getAuth() {
+  const rows = await query("SELECT value FROM wm_meta WHERE key = 'auth'");
+  return rows[0] ? JSON.parse(rows[0].value) : null;
+}
+/** Inserts the auth record only if none exists; returns true if this call created it. */
+async function createAuth(rec) {
+  const rows = await query(
+    "INSERT INTO wm_meta (key, value) VALUES ('auth', $1) ON CONFLICT (key) DO NOTHING RETURNING key",
+    [JSON.stringify(rec)]);
+  return rows.length === 1;
+}

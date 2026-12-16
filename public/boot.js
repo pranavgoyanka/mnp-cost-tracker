@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   var POLL_MS = 5000;
+  var IDLE_MS = 3 * 60 * 1000; // stop polling after 3 minutes without interaction
   var $ = function (id) { return document.getElementById(id); };
 
   function api(path, opts) {
@@ -94,13 +95,26 @@
         listeners.forEach(function (l) { if (l.error) l.error(err); });
       });
     }
+    // Poll only while someone is actually using the page, so the database can go to sleep
+    // (and save its free compute hours) when the planner is just left open.
+    var lastActive = Date.now(), sleeping = false;
+    function idle() { return document.hidden || Date.now() - lastActive > IDLE_MS; }
     function schedule() {
       clearTimeout(timer);
       if (!listeners.length) return;
-      timer = setTimeout(function () { (document.hidden ? Promise.resolve() : poll()).then(schedule); }, POLL_MS);
+      timer = setTimeout(function () {
+        if (idle()) { sleeping = true; return; }
+        poll().then(schedule);
+      }, POLL_MS);
     }
-    document.addEventListener("visibilitychange", function () { if (!document.hidden && listeners.length) poll().then(schedule); });
-    window.addEventListener("focus", function () { if (listeners.length) poll(); });
+    function wake() {
+      lastActive = Date.now();
+      if (sleeping && !document.hidden && listeners.length) { sleeping = false; poll().then(schedule); }
+    }
+    ["pointerdown", "keydown", "wheel", "touchstart", "mousemove", "focus"].forEach(function (ev) {
+      window.addEventListener(ev, wake, { passive: true, capture: true });
+    });
+    document.addEventListener("visibilitychange", wake);
 
     return {
       collection: function () {

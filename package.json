@@ -4,5 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Shared wedding planning tracker, protected by a single password",
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  }
 }
