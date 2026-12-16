@@ -1,0 +1,14 @@
+.gate{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:20px;
+  background:linear-gradient(135deg,#fff6fa 0%,#fde0ee 55%,#fff1cc 100%)}
+.gate-card{width:min(380px,100%);background:linear-gradient(90deg,#d81b72,#f59e0b,#0e9f8e) top/100% 5px no-repeat,#fff;
+  border:1px solid var(--line);border-radius:18px;padding:30px 24px 24px;overflow:hidden;
+  box-shadow:0 14px 40px rgba(120,20,80,.16);display:flex;flex-direction:column;gap:12px;text-align:center}
+.gate-mark{font-size:34px;line-height:1}
+.gate-card h1{font-size:26px}
+.gate-card h1 b{color:var(--accent)}
+.gate-card .lead{margin:0}
+.gate-card input{width:100%;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface2);font-size:16px}
+.gate-card button{padding:11px 12px;border:0;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:600;font-size:15px;cursor:pointer}
+.gate-card button:hover{filter:brightness(1.06)}
+.gate-card button:disabled{opacity:.6;cursor:default}
+.gate-err{margin:0;min-height:1.2em;color:var(--bad);font-size:13px;font-weight:600}
