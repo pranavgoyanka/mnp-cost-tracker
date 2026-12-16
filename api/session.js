@@ -1,5 +1,6 @@
-import { handler, send, isAuthed } from "./_lib.js";
+import { handler, send, isAuthed, needsSetup } from "./_lib.js";
 
 export default handler(async (req, res) => {
-  send(res, isAuthed(req) ? 200 : 401, { authed: isAuthed(req) });
+  if (await isAuthed(req)) return send(res, 200, { authed: true });
+  send(res, 401, { authed: false, needsSetup: await needsSetup() });
 });

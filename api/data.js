@@ -3,7 +3,7 @@ import { handler, send, readJson, isAuthed, tx, KEY_DOCS, KEY_VER, HttpError } f
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export default handler(async (req, res) => {
-  if (!isAuthed(req)) throw new HttpError(401, "Not signed in");
+  if (!(await isAuthed(req))) throw new HttpError(401, "Not signed in");
   const url = new URL(req.url, "http://x");
 
   if (req.method === "GET") {

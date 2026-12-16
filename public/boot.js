@@ -21,8 +21,19 @@
   }
 
   /* ---------- gate ---------- */
-  var appLoaded = false;
-  function showGate(msg) {
+  var appLoaded = false, setupMode = false;
+  function setMode(setup) {
+    setupMode = !!setup;
+    $("gateLead").textContent = setup
+      ? "Welcome! Choose the password everyone will use to open this planner. Share it only with people who should be able to see and edit it."
+      : "Enter the shared password to open the planner.";
+    $("gatePw").placeholder = setup ? "Choose a password (6+ characters)" : "Password";
+    $("gatePw").autocomplete = setup ? "new-password" : "current-password";
+    $("gatePw2").hidden = !setup; $("gatePw2").required = setup;
+    $("gateBtn").textContent = setup ? "Set password & open" : "Open planner";
+  }
+  function showGate(msg, setup) {
+    setMode(setup);
     $("app").hidden = true;
     $("gate").hidden = false;
     $("gateErr").textContent = msg || "";
@@ -41,15 +52,20 @@
     e.preventDefault();
     var btn = $("gateBtn"), pw = $("gatePw").value;
     if (!pw) return;
+    if (setupMode) {
+      if (pw.length < 6) { $("gateErr").textContent = "Use at least 6 characters"; return; }
+      if (pw !== $("gatePw2").value) { $("gateErr").textContent = "The passwords don't match"; return; }
+    }
     btn.disabled = true; $("gateErr").textContent = "";
-    fetch("/api/login", {
+    fetch(setupMode ? "/api/setup" : "/api/login", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: pw })
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (b) {
         btn.disabled = false;
-        if (r.ok) { $("gatePw").value = ""; showApp(); }
+        if (r.ok) { $("gatePw").value = ""; $("gatePw2").value = ""; showApp(); }
+        else if (r.status === 409) { $("gatePw").value = ""; $("gatePw2").value = ""; showGate(b.error, false); }
         else $("gateErr").textContent = b.error || "Wrong password";
       });
     }, function () { btn.disabled = false; $("gateErr").textContent = "Network error – please try again"; });
@@ -115,5 +131,11 @@
 
   /* ---------- start ---------- */
   fetch("/api/session", { credentials: "same-origin", cache: "no-store" })
-    .then(function (r) { if (r.ok) showApp(); else showGate(); }, function () { showGate("Can't reach the server – check your connection."); });
+    .then(function (r) {
+      if (r.ok) return showApp();
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        if (r.status === 401) showGate("", !!b.needsSetup);
+        else showGate(b.error || "Server error – please try again later.");
+      });
+    }, function () { showGate("Can't reach the server – check your connection."); });
 })();

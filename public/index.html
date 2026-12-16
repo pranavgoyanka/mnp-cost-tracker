@@ -231,9 +231,10 @@ tr.picked td.calc{background:#ffe29a!important}
   <form id="gateForm" class="gate-card" autocomplete="on">
     <div class="gate-mark" aria-hidden="true">💍</div>
     <h1>Wedding <b>Masterfile</b></h1>
-    <p class="lead">Enter the shared password to open the planner.</p>
+    <p class="lead" id="gateLead">Enter the shared password to open the planner.</p>
     <input type="text" name="username" value="wedding" autocomplete="username" hidden>
     <input id="gatePw" type="password" name="password" autocomplete="current-password" placeholder="Password" aria-label="Password" required>
+    <input id="gatePw2" type="password" name="password2" autocomplete="new-password" placeholder="Repeat password" aria-label="Repeat password" hidden>
     <button type="submit" id="gateBtn">Open planner</button>
     <p id="gateErr" class="gate-err" role="alert"></p>
   </form>
