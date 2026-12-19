@@ -270,7 +270,9 @@ function sheetOf(){
 function route(){var sh=sheetOf();if(sh)return sh.p.id;var h=location.hash.replace(/^#/,"");return pages[h]?h:"";}
 function colorOf(p){var i=tops().indexOf(p);return COLORS[(i<0?0:i)%COLORS.length];}
 function renderMenu(r){
-  var h='<a href="#" '+(r===""?'aria-current="page"':"")+'><span class="dot" style="--c:#2d1236"></span>Home</a>';
+  var dv=dueOf();
+  var h='<a href="#" '+(r===""&&!dv?'aria-current="page"':"")+'><span class="dot" style="--c:#2d1236"></span>Home</a>'+
+    '<a href="#due" '+(dv?'aria-current="page"':"")+'><span class="dot" style="--c:#a85200"></span>Due tasks</a>';
   tops().forEach(function(p){
     h+='<a href="#'+p.id+'" '+(p.id===r?'aria-current="page"':"")+'><span class="dot" style="--c:'+colorOf(p)+'"></span>'+esc(p.name)+'</a>';
     (p.children||[]).forEach(function(id){var c=pages[id];if(c)h+='<a class="sub" href="#'+id+'" '+(id===r?'aria-current="page"':"")+'>'+esc(c.name)+'</a>';});
@@ -278,12 +280,12 @@ function renderMenu(r){
   $("#menu").innerHTML=h;
 }
 function closeMenu(){$("#menu").hidden=true;$("#menuBtn").setAttribute("aria-expanded","false");}
-function tile(cls,k,v,s,key,skey){return '<div class="tile '+cls+'"><div class="k">'+k+'</div><div class="v" data-t="'+key+'">'+v+'</div><div class="s'+(skey==="adv"?" adv":"")+'" '+(skey?'data-t="'+skey+'"':"")+'>'+s+'</div></div>';}
-function tilesHTML(s,label,extra){
+function tile(cls,k,v,s,key,skey,href){var tg=href?'a':'div';return '<'+tg+' class="tile '+cls+(href?' link':'')+'"'+(href?' href="'+href+'"':'')+'><div class="k">'+k+(href?' <span class="go" aria-hidden="true">›</span>':'')+'</div><div class="v" data-t="'+key+'">'+v+'</div><div class="s'+(skey==="adv"?" adv":"")+'" '+(skey?'data-t="'+skey+'"':"")+'>'+s+'</div></'+tg+'>';}
+function tilesHTML(s,label,extra,links){
   return (extra||"")+tile("ok","Completed tasks",s.done+" / "+s.total,label,"done")+
-   tile("warn","Approaching tasks",s.approach!=null?s.approach:s.soon,"due within <span data-t=\"win\">"+WIN+"</span> days","soon")+
+   tile("warn","Approaching tasks",s.approach!=null?s.approach:s.soon,"due within <span data-t=\"win\">"+WIN+"</span> days","soon",null,links?"#due-soon":null)+
    tile("pend","To-dos",s.tdDone+" / "+s.td,(s.td-s.tdDone)+" pending","td","tdp")+
-   tile("bad","Overdue",s.over,"not done, past deadline","over")+
+   tile("bad","Overdue",s.over,"not done, past deadline","over",null,links?"#due-over":null)+
    tile("money",extra?"Total cost till now":"Total cost",money(s.cost),"Advance paid "+money(s.adv),"cost","adv");
 }
 function fmtDate(d){var p=d.split("-");return new Date(+p[0],+p[1]-1,+p[2]).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"});}
@@ -293,7 +295,7 @@ function renderHome(){
   list.forEach(function(p){var s=stats(p);all.total+=s.total;all.done+=s.done;all.soon+=s.soon;all.over+=s.over;all.cost+=s.cost;all.adv+=s.adv;all.td+=s.td;all.tdDone+=s.tdDone;if(s.total)cnt++;if(s.pending.length)secs.push({p:p,s:s});});
   var h='<section class="hero"><div><div class="lbl">Wedding day · 19 February 2027</div><h1>Wedding Masterfile</h1><p class="lead" id="cdlead"></p></div>'+
     '<div class="cd" role="timer" aria-label="Countdown to the wedding"><div><b data-cd="d">0</b><span>Days</span></div><div><b data-cd="h">0</b><span>Hours</span></div><div><b data-cd="m">0</b><span>Minutes</span></div><div><b data-cd="s">0</b><span>Seconds</span></div></div></section>';
-  h+='<div class="tiles five">'+tilesHTML(all,"tasks across all sections"," ")+'</div>';
+  h+='<div class="tiles five">'+tilesHTML(all,"tasks across all sections"," ",true)+'</div>';
   var ml=mine();
   h+='<section class="panel"><div class="panel-h"><h2>Assigned to</h2><span class="links">'+WHO.map(function(w){return '<button type="button" class="btn'+(whoView===w?" primary":"")+'" data-act="who" data-w="'+w+'">'+w+' ('+ml.filter(function(x){return x.w===w||x.w==="Both";}).length+')</button>';}).join("")+'</span></div><div class="secs">'+(function(){var g={},r=[];ml.filter(function(x){return x.w===whoView||x.w==="Both";}).forEach(function(x){var tp=pages[x.pid].parent||x.pid;g[tp]=g[tp]||{pid:tp,n:0,o:0};g[tp].n++;if(x.due&&status(x.due,false).k==="over")g[tp].o++;});r=tops().filter(function(p){return g[p.id];}).map(function(p){return g[p.id];});return r.length?r.map(function(x){return '<a href="#'+x.pid+'"><b>'+esc(pages[x.pid].name)+'</b><span class="pill '+(x.o?"bad":"warn")+'">'+x.n+' pending'+(x.o?' \u00B7 '+x.o+' overdue':'')+'</span></a>';}).join(""):'<div class="empty">Nothing open for '+whoView+'.</div>';})()+'</div></section>';
   h+='<section><div class="panel-h"><h2>Sections</h2></div><div class="grid">';
@@ -309,6 +311,47 @@ function renderHome(){
   h+='</div></section>';
   $("#main").innerHTML=h; tick();
 }
+/* ---------- due tasks, sorted by deadline ---------- */
+var DUE_VIEWS={"due":"all","due-soon":"soon","due-over":"over"}, focusTask=null;
+function dueOf(){return DUE_VIEWS[location.hash.replace(/^#/,"")]||null;}
+function dueTasks(){ // every unfinished task with a deadline, earliest first
+  var R=[];
+  tops().forEach(function(tp){leaves(tp).forEach(function(q){q.tasks.forEach(function(t){
+    if(!t.due||taskDone(t))return;
+    var sub=q.shop&&t.sub?(q.subs.filter(function(g){return g.id===t.sub;})[0]||{}).name:"";
+    R.push({t:t,q:q,tp:tp,k:status(t.due,false).k,where:(q.parent?pages[q.parent].name+" · "+q.name:q.name)+(sub?" · "+sub:"")});
+  });});});
+  return R.sort(function(a,b){return a.t.due<b.t.due?-1:a.t.due>b.t.due?1:0;}); // stable: section order breaks ties
+}
+function renderDue(view){
+  var all=dueTasks(), by={over:[],soon:[],later:[]};
+  all.forEach(function(x){(by[x.k]||by.later).push(x);});
+  var nodl=0; tops().forEach(function(tp){leaves(tp).forEach(function(q){q.tasks.forEach(function(t){if(!t.due&&!taskDone(t))nodl++;});});});
+  var chip=function(hash,label,n,v){return '<a class="btn'+(view===v?" primary":"")+'" href="#'+hash+'">'+label+' ('+n+')</a>';};
+  var h='<div><a class="crumb" href="#">← Home</a><h1 style="margin-top:4px">Due tasks</h1><p class="lead">Unfinished tasks with a deadline, earliest first. Tap a task to open it.</p></div>';
+  h+='<div class="links">'+chip("due-over","Overdue",by.over.length,"over")+chip("due-soon","Approaching",by.soon.length,"soon")+chip("due","All with deadlines",all.length,"all")+'</div>';
+  var groups=view==="all"?[["over","Overdue"],["soon","Approaching · due within "+WIN+" days"],["later","Later"]]:[[view,view==="over"?"Overdue":"Approaching · due within "+WIN+" days"]];
+  groups.forEach(function(g){
+    var L=by[g[0]]; if(view==="all"&&!L.length)return;
+    h+='<section class="panel"><div class="panel-h"><h2>'+g[1]+'</h2></div><div class="due-list">'+(L.length?L.map(function(x){
+      var st=status(x.t.due,false), who=x.t.type==="lists"?"":(x.t.assignee||"");
+      return '<a class="due-row" href="#'+x.q.id+'" data-focus="'+x.t.id+'" style="--c:'+colorOf(x.tp)+'">'+
+        '<span class="due-date"><b>'+esc(fmtDate(x.t.due).replace(/ \d{4}$/,""))+'</b><small>'+x.t.due.slice(0,4)+'</small></span>'+
+        '<span class="due-main"><b>'+esc(x.t.title||"(untitled task)")+'</b><small><i class="dot"></i>'+esc(x.where)+(who?' · '+esc(who):'')+'</small></span>'+
+        '<span class="pill '+st.c+'">'+esc(st.l)+'</span></a>';
+    }).join(""):'<div class="empty">'+(g[0]==="over"?"Nothing overdue.":"Nothing due in the next "+WIN+" days.")+'</div>')+'</div></section>';
+  });
+  if(view==="all"&&!all.length)h+='<section class="panel"><div class="empty">No unfinished tasks have a deadline yet.</div></section>';
+  if(nodl)h+='<p class="hint">'+nodl+' unfinished task'+(nodl>1?"s have":" has")+' no deadline and '+(nodl>1?"aren't":"isn't")+' listed here.</p>';
+  $("#main").innerHTML=h;
+}
+function showFocus(){
+  if(!focusTask)return false; var el=$('[data-tid="'+focusTask+'"]'); focusTask=null; if(!el)return false;
+  el.scrollIntoView({block:"center"}); el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  return true;
+}
+document.addEventListener("click",function(e){var a=e.target.closest("[data-focus]");if(a)focusTask=a.dataset.focus;},true);
+
 function tick(){
   var els=$$("[data-cd]"); if(!els.length)return;
   var ms=WEDDING-new Date(), over=ms<=0; if(over)ms=0;
@@ -444,7 +487,8 @@ function derived(){
 function render(){
   needRender=false; var r=route(); renderMenu(r);
   var sh=sheetOf();
-  if(sh)renderSheet(sh); else if(r)renderPage(r); else renderHome();
+  var dv=dueOf();
+  if(sh)renderSheet(sh); else if(r)renderPage(r); else if(dv)renderDue(dv); else renderHome();
   $("#win").value=String(WIN);
 }
 
@@ -541,7 +585,7 @@ main.addEventListener("click",function(e){
   if(act==="deltask"){p.tasks=p.tasks.filter(function(x){return x.id!==t.id;});save(p);render();return;}
 });
 $("#win").addEventListener("change",function(e){WIN=+e.target.value;try{localStorage.setItem("wm-win",WIN);}catch(x){}render();});
-window.addEventListener("hashchange",function(){editingLink=null;closeMenu();render();window.scrollTo(0,0);});
+window.addEventListener("hashchange",function(){editingLink=null;closeMenu();render();if(!showFocus())window.scrollTo(0,0);});
 $("#menuBtn").addEventListener("click",function(e){e.stopPropagation();var m=$("#menu");m.hidden=!m.hidden;this.setAttribute("aria-expanded",String(!m.hidden));});
 document.addEventListener("click",function(e){if(!e.target.closest("#menu")&&!e.target.closest("#menuBtn"))closeMenu();});
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeMenu();});

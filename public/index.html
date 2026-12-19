@@ -223,6 +223,24 @@ tr.picked td.calc{background:#ffe29a!important}
 .who{width:124px;flex:none}.dd{width:140px;flex:none}.todo .cost-in{width:120px;flex:none}
 .th .who{width:128px}
 .sbtns{display:inline-flex;align-items:center}.sbtns .ibtn{font-size:12px;font-weight:600;white-space:nowrap}
+a.tile.link{text-decoration:none;cursor:pointer;transition:transform .12s,box-shadow .12s}
+a.tile.link:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(120,20,80,.12)}
+.tile .go{font-size:16px;line-height:0;color:var(--accent)}
+.due-list{display:flex;flex-direction:column}
+.due-row{display:flex;align-items:center;gap:14px;padding:10px 6px;border-top:1px solid var(--line);text-decoration:none}
+a.btn{text-decoration:none;display:inline-block}
+.due-row:first-child{border-top:0}
+.due-row:hover{background:var(--surface2)}
+.due-row:hover .due-main b{color:var(--accent)}
+.due-date{flex:none;width:64px;text-align:center;line-height:1.15}
+.due-date b{display:block;font-family:var(--f-head);font-size:15px}
+.due-date small{font-size:11px;color:var(--muted)}
+.due-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.due-main b{font-weight:600}
+.due-main small{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:6px}
+.due-main .dot{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none}
+@keyframes wmflash{0%,40%{box-shadow:0 0 0 3px var(--gold),0 0 0 9px rgba(245,158,11,.28)}100%{box-shadow:0 0 0 0 rgba(245,158,11,0)}}
+.tcard.flash{animation:wmflash 2.4s ease-out}
 </style>
 <link rel="stylesheet" href="/gate.css">
 </head>
